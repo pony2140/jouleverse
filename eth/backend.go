@@ -469,9 +469,11 @@ func (s *Ethereum) StartMining(threads int) error {
 			if recipient := s.config.Miner.FeeRecipient; recipient != (common.Address{}) {
 				cli.SetFeeRecipient(recipient)
 				log.Info("Block fees will be paid to the configured recipient", "recipient", recipient)
-				if !clique.EnablesFeeRecipient(s.blockchain.CurrentHeader().Number) {
+				if recipient == eb {
+					log.Info("Fee recipient equals the signer; blocks will keep the field zero so they stay valid on nodes running the previous release")
+				} else if !cli.EnablesFeeRecipient(s.blockchain.CurrentHeader().Number) {
 					log.Warn("Fee recipient configured but this chain does not allow it yet; fees keep going to the signer",
-						"recipient", recipient, "activation", clique.FeeRecipientActivation)
+						"recipient", recipient, "activation", cli.FeeRecipientActivation())
 				}
 			}
 		}

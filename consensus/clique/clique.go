@@ -192,13 +192,23 @@ type Clique struct {
 	// because it is covered by the seal. Empty means "pay the signer".
 	feeRecipient common.Address
 
+	// chainID is needed because FeeRecipient() is called from
+	// core.NewEVMBlockContext with only a header, while the activation height
+	// is a per-chain constant. ChainContext exposes Engine() and GetHeader()
+	// but not the chain config, so the engine has to remember this itself.
+	chainID *big.Int
+
 	// The fields below are for testing only
 	fakeDiff bool // Skip difficulty verifications
 }
 
 // New creates a Clique proof-of-authority consensus engine with the initial
 // signers set to the ones provided by the user.
-func New(config *params.CliqueConfig, db ethdb.Database) *Clique {
+//
+// chainID decides whether, and from which height, this chain allows a block to
+// carry a fee recipient. Passing nil disables the feature, which is what a
+// non-Jouleverse or test chain gets.
+func New(config *params.CliqueConfig, chainID *big.Int, db ethdb.Database) *Clique {
 	// Set any missing consensus parameters to their defaults
 	conf := *config
 	if conf.Epoch == 0 {
@@ -210,11 +220,62 @@ func New(config *params.CliqueConfig, db ethdb.Database) *Clique {
 
 	return &Clique{
 		config:     &conf,
+		chainID:    chainID,
 		db:         db,
 		recents:    recents,
 		signatures: signatures,
 		proposals:  make(map[common.Address]bool),
 	}
+}
+
+// FeeRecipientActivation returns the height from which this chain lets a block
+// carry a fee recipient, or nil if it never does.
+func (c *Clique) FeeRecipientActivation() *big.Int {
+	return params.FeeRecipientActivation(c.chainID)
+}
+
+// EnablesFeeRecipient reports whether a block at the given height may carry a
+// fee recipient.
+//
+// Both the sealing side (Prepare) and the verification side (verifyHeader,
+// FeeRecipient) go through this one predicate, so they cannot drift apart: when
+// it returns false the field stays zero and the block is byte for byte what the
+// previous release would have produced.
+func (c *Clique) EnablesFeeRecipient(number *big.Int) bool {
+	if number == nil {
+		return false
+	}
+	activation := c.FeeRecipientActivation()
+	if activation == nil {
+		return false
+	}
+	return number.Cmp(activation) >= 0
+}
+
+// FeeRecipientField returns the value to put in header.MixDigest for a block at
+// the given height sealed by the given signer.
+//
+// The zero hash is returned in three cases, all of which mean "pay the signer":
+// the feature is not active on this chain yet, no recipient is configured, or
+// the configured recipient is the signer itself. The last one is the reason this
+// is a function rather than a couple of lines in Prepare: writing your own
+// signer address into the field is a plausible mistake, and it must not turn
+// into a block that nodes running the previous release reject.
+func (c *Clique) FeeRecipientField(number *big.Int, signer common.Address) common.Hash {
+	return c.feeRecipientField(number, signer)
+}
+
+func (c *Clique) feeRecipientField(number *big.Int, signer common.Address) common.Hash {
+	if !c.EnablesFeeRecipient(number) {
+		return common.Hash{}
+	}
+	recipient := c.FeeRecipientAddress()
+	if recipient == (common.Address{}) || recipient == signer {
+		return common.Hash{}
+	}
+	var field common.Hash
+	copy(field[12:], recipient[:])
+	return field
 }
 
 // FeeRecipient implements consensus.FeeRecipientEngine, returning the address
@@ -231,7 +292,7 @@ func New(config *params.CliqueConfig, db ethdb.Database) *Clique {
 // from a Bitcoin coinbase: the producer picks the address, but the choice is
 // bound to the block that carries it.
 func (c *Clique) FeeRecipient(header *types.Header) (common.Address, bool) {
-	if !EnablesFeeRecipient(header.Number) {
+	if !c.EnablesFeeRecipient(header.Number) {
 		return common.Address{}, false
 	}
 	var padding [12]byte
@@ -324,7 +385,7 @@ func (c *Clique) verifyHeader(chain consensus.ChainHeaderReader, header *types.H
 	// for this height and only with the padding bytes clear, so the value cannot
 	// be confused with a fork-protection marker.
 	if header.MixDigest != (common.Hash{}) {
-		if !EnablesFeeRecipient(header.Number) {
+		if !c.EnablesFeeRecipient(header.Number) {
 			return errInvalidMixDigest
 		}
 		var padding [12]byte
@@ -598,10 +659,13 @@ func (c *Clique) Prepare(chain consensus.ChainHeaderReader, header *types.Header
 	// The header reserves this field and upstream Clique requires it to be zero.
 	// We use it to publish the address this signer wants its fees paid to: 12
 	// zero bytes of padding followed by a 20-byte address.
-	header.MixDigest = common.Hash{}
-	if EnablesFeeRecipient(header.Number) && c.feeRecipient != (common.Address{}) {
-		copy(header.MixDigest[12:], c.feeRecipient[:])
-	}
+	//
+	// A recipient equal to the signer is written as zero rather than as the
+	// address. Both mean "pay the signer", but only the zero form produces a
+	// header that nodes running the previous release accept. That makes the
+	// common misconfiguration - filling in your own signer address - harmless
+	// instead of a self-inflicted fork.
+	header.MixDigest = c.feeRecipientField(header.Number, signer)
 
 	// Ensure the timestamp has the correct delay
 	parent := chain.GetHeader(header.ParentHash, number-1)
