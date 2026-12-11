@@ -218,33 +218,22 @@ type Config struct {
 	// OverrideTerminalTotalDifficultyPassed (TODO: remove after the fork)
 	OverrideTerminalTotalDifficultyPassed *bool `toml:",omitempty"`
 
-	// LimitTransfer limits the tx.Value anyone can send.
-	// Set zero means no one can send value > 0.
+	// LimitTransfer, AllowTransfer, DenyTransfer and BlindSync are kept so that
+	// existing node configuration files still parse. They are ignored: the
+	// transfer rules now come from params.RegulationFor(chainID), which is
+	// fixed in code so that editing a config file cannot change the consensus
+	// outcome. See params.Regulation.
+	//
+	// Deprecated: use params.RegulationFor instead.
 	LimitTransfer *big.Int `toml:",omitempty"`
 
-	// AllowTransfer allows sender addresses that can send value unlimited.
+	// Deprecated: use params.RegulationFor instead.
 	AllowTransfer []string `toml:",omitempty"`
 
-	//DenyTransfer forbid sender addresses that want to send value.
+	// Deprecated: use params.RegulationFor instead.
 	DenyTransfer []string `toml:",omitempty"`
 
-	// BlindSync is the activation height of the native-token transfer ban.
-	//
-	// Below this height transfer rules are not enforced; at and above it
-	// every transaction is checked against LimitTransfer / AllowTransfer /
-	// DenyTransfer. Set LimitTransfer to 0 to forbid all value transfers
-	// once activated.
-	//
-	// Because rules are not enforced below the activation height, nodes can
-	// blind-sync historical blocks that were produced under different
-	// regulation settings.
-	//
-	// Default is math.MaxBig63 (2^63-1), which effectively never activates
-	// the ban. A nil value means no activation height is configured, i.e.
-	// the ban is never activated either.
-	//
-	// WARNING: this value participates in block validation. Changing it
-	// diverges from the rest of the network.
+	// Deprecated: use params.RegulationFor instead.
 	BlindSync *big.Int `toml:",omitempty"`
 }
 

@@ -598,10 +598,17 @@ func (c *Clique) canTransferGas(tx *types.Transaction, config *params.ChainConfi
 		return false, common.Address{}
 	}
 
-	log.Debug("consensus/clique/clique.go:canTransferGas:", "allow address", c.config.AllowTransfer, "deny address",
-		c.config.DenyTransfer, "txid", tx.Hash().Hex(), "tx sender", sender.Hex())
+	reg := params.RegulationFor(config.ChainID)
 
-	success, err := misc.VerifySendValue(sender, tx, c.config.LimitTransfer, c.config.AllowTransfer, c.config.DenyTransfer)
+	log.Debug("consensus/clique/clique.go:canTransferGas:", "allow address", reg.Allow, "deny address",
+		reg.Deny, "txid", tx.Hash().Hex(), "tx sender", sender.Hex())
+
+	// Blocks below the activation height are not subject to the transfer ban,
+	// so a signer must accept them too.
+	if !reg.EnforcedAt(height) {
+		return true, sender
+	}
+	success, err := misc.VerifySendValue(sender, tx, reg.Limit, reg.Allow, reg.Deny)
 	if success == true {
 		return true, sender
 	}

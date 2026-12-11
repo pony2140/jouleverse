@@ -18,11 +18,11 @@ package vm
 
 import (
 	"hash"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/params"
 )
 
 // Config are the configuration options for the Interpreter
@@ -36,11 +36,10 @@ type Config struct {
 
 	ExtraEips []int // Additional EIPS that are to be enabled
 
-	LimitTransfer *big.Int // limit of tx.Value anyone can send.
-	AllowTransfer []string // senders that can send value unlimited.
-	DenyTransfer  []string // senders that forbidden sending value.
-
-	BlindSync *big.Int // activation height of the native-token transfer ban; nil or blocks below it skip the check
+	// OverrideRegulation replaces the per-chain transfer rules derived from the
+	// chain ID. It exists for tests only; production call sites must leave it
+	// nil so that consensus rules always come from params.RegulationFor.
+	OverrideRegulation *params.Regulation
 }
 
 // ScopeContext contains the things that are per-call, such as stack and memory,

@@ -589,12 +589,25 @@ func (pool *TxPool) local() map[common.Address]types.Transactions {
 	return txs
 }
 
-// Check whether sender is correct one that can send 'energy'
+// canTransferGas reports whether the sender may move the transaction value.
+//
+// The rules are derived from the chain configuration rather than from the
+// local pool config, so that a transaction this node would reject can never be
+// one that the rest of the network accepts.
 func (pool *TxPool) canTransferGas(sender common.Address, tx *types.Transaction) bool {
-	log.Debug("core/tx_pool.go:canTransferGas:", "allow address", pool.config.AllowTransfer,
-		"deny address", pool.config.DenyTransfer, "tx sender", sender.Hex(), "txid", tx.Hash().Hex())
+	reg := params.RegulationFor(pool.chainconfig.ChainID)
 
-	success, err := misc.VerifySendValue(sender, tx, pool.config.LimitTransfer, pool.config.AllowTransfer, pool.config.DenyTransfer)
+	log.Debug("core/tx_pool.go:canTransferGas:", "allow address", reg.Allow,
+		"deny address", reg.Deny, "tx sender", sender.Hex(), "txid", tx.Hash().Hex())
+
+	// The pool validates against the chain head, which is always at or above
+	// any activation height on a live network. A chain whose rules are not yet
+	// enforced accepts every transaction.
+	head := pool.chain.CurrentBlock()
+	if head == nil || !reg.EnforcedAt(head.Number()) {
+		return true
+	}
+	success, err := misc.VerifySendValue(sender, tx, reg.Limit, reg.Allow, reg.Deny)
 	if success == true {
 		return true
 	}

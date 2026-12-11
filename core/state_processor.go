@@ -51,40 +51,43 @@ func NewStateProcessor(config *params.ChainConfig, bc *BlockChain, engine consen
 	}
 }
 
-// Check whether sender is correct one that can send 'gas token'
-func canTransferGas(sender common.Address, tx *types.Transaction, height *big.Int, config vm.Config) bool {
-	log.Debug("core/state_processor.go:canTransferGas:", "allow address", config.AllowTransfer,
-		"deny address", config.DenyTransfer, "tx sender", sender.Hex(), "txid", tx.Hash().Hex(),
-		"height", height.Int64(), "blind sync", blindSyncLogValue(config.BlindSync))
+// transferRegulation returns the transfer rules that apply to a block.
+//
+// The rules come from the chain ID so that node configuration cannot alter
+// them. For tests, a non-nil vm.Config.OverrideRegulation takes precedence;
+// production call sites never set it.
+func transferRegulation(chainConfig *params.ChainConfig, config vm.Config) params.Regulation {
+	if config.OverrideRegulation != nil {
+		return *config.OverrideRegulation
+	}
+	if chainConfig == nil {
+		return params.Regulation{}
+	}
+	return params.RegulationFor(chainConfig.ChainID)
+}
 
-	// Before the BlindSync activation height the transfer ban is not in force,
-	// so blocks below it are accepted without any transfer check. This lets
-	// nodes blind-sync historical blocks produced under earlier settings.
-	//
-	// A nil BlindSync means "no activation height is configured", i.e. the
-	// transfer ban is never activated and every transaction is accepted.
-	// This keeps vm.Config{} (used by tests and by historical state
-	// regeneration) working instead of dereferencing a nil pointer.
-	if config.BlindSync == nil || config.BlindSync.Cmp(height) > 0 {
-		log.Debug("core/state_processor.go:canTransferGas: below blind sync height", "sender", sender.Hex(), "txid", tx.Hash().Hex(),
-			"deny address", config.DenyTransfer, "height", height.Int64(), "blind sync", blindSyncLogValue(config.BlindSync))
+// canTransferGas reports whether the sender may move the transaction value.
+//
+// Transactions are accepted without any check for blocks below the regulation
+// activation height, so that nodes can blind-sync history produced under
+// earlier settings. See params.RegulationFor for the per-chain rules.
+func canTransferGas(sender common.Address, tx *types.Transaction, height *big.Int, chainConfig *params.ChainConfig, config vm.Config) bool {
+	reg := transferRegulation(chainConfig, config)
+
+	log.Debug("core/state_processor.go:canTransferGas:", "allow address", reg.Allow,
+		"deny address", reg.Deny, "tx sender", sender.Hex(), "txid", tx.Hash().Hex(),
+		"height", height.Int64(), "activation", reg.ActivationHeight)
+
+	if !reg.EnforcedAt(height) {
 		return true
 	}
-	success, err := misc.VerifySendValue(sender, tx, config.LimitTransfer, config.AllowTransfer, config.DenyTransfer)
+	success, err := misc.VerifySendValue(sender, tx, reg.Limit, reg.Allow, reg.Deny)
 	if success == true {
 		return true
 	}
 
 	log.Warn("core/state_processor.go:canTransferGas: failed", "sender", sender.Hex(), "txid", tx.Hash().Hex(), "err", err)
 	return false
-}
-
-// blindSyncLogValue renders a possibly-nil BlindSync height for logging.
-func blindSyncLogValue(blindSync *big.Int) interface{} {
-	if blindSync == nil {
-		return "nil"
-	}
-	return blindSync.Int64()
 }
 
 // Process processes the state changes according to the Ethereum rules by running
@@ -118,7 +121,7 @@ func (p *StateProcessor) Process(block *types.Block, statedb *state.StateDB, cfg
 		}
 		statedb.Prepare(tx.Hash(), i)
 
-		if false == canTransferGas(msg.From(), tx, block.Number(), cfg) {
+		if false == canTransferGas(msg.From(), tx, block.Number(), p.config, cfg) {
 			return nil, nil, 0, fmt.Errorf("could not transfer gas energy in tx %d [%v] sent by [%v]", i, tx.Hash().Hex(), msg.From().Hex())
 		}
 

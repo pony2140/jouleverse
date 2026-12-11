@@ -397,11 +397,20 @@ func (c *EthashConfig) String() string {
 
 // CliqueConfig is the consensus engine configs for proof-of-authority based sealing.
 type CliqueConfig struct {
-	Period        uint64   `json:"period"` // Number of seconds between blocks to enforce
-	Epoch         uint64   `json:"epoch"`  // Epoch length to reset votes and checkpoint
-	LimitTransfer *big.Int // Limit of tx.Value anyone can send.
-	AllowTransfer []string // Senders that can send value unlimited.
-	DenyTransfer  []string // Senders that forbidden sending value.
+	Period uint64 `json:"period"` // Number of seconds between blocks to enforce
+	Epoch  uint64 `json:"epoch"`  // Epoch length to reset votes and checkpoint
+
+	// LimitTransfer, AllowTransfer and DenyTransfer are no longer consulted by
+	// the consensus engine. Transfer rules come from RegulationFor(chainID);
+	// see Regulation. They remain here only so that an existing genesis file
+	// still decodes.
+	//
+	// Deprecated: use RegulationFor instead.
+	LimitTransfer *big.Int `json:"-"` // Deprecated: ignored.
+	// Deprecated: ignored.
+	AllowTransfer []string `json:"-"` // Deprecated: ignored.
+	// Deprecated: ignored.
+	DenyTransfer []string `json:"-"` // Deprecated: ignored.
 }
 
 // String implements the stringer interface, returning the consensus engine details.
