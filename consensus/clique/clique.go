@@ -234,14 +234,17 @@ func (c *Clique) FeeRecipientActivation() *big.Int {
 	return params.FeeRecipientActivation(c.chainID)
 }
 
-// EnablesFeeRecipient reports whether a block at the given height may carry a
+// FeeRecipientAllowedAt reports whether a block at the given height may carry a
 // fee recipient.
 //
 // Both the sealing side (Prepare) and the verification side (verifyHeader,
 // FeeRecipient) go through this one predicate, so they cannot drift apart: when
 // it returns false the field stays zero and the block is byte for byte what the
 // previous release would have produced.
-func (c *Clique) EnablesFeeRecipient(number *big.Int) bool {
+//
+// The name mirrors Regulation.EnforcedAt: it answers "does the rule apply at
+// this height", not "does this engine support the feature".
+func (c *Clique) FeeRecipientAllowedAt(number *big.Int) bool {
 	if number == nil {
 		return false
 	}
@@ -266,7 +269,7 @@ func (c *Clique) FeeRecipientField(number *big.Int, signer common.Address) commo
 }
 
 func (c *Clique) feeRecipientField(number *big.Int, signer common.Address) common.Hash {
-	if !c.EnablesFeeRecipient(number) {
+	if !c.FeeRecipientAllowedAt(number) {
 		return common.Hash{}
 	}
 	recipient := c.FeeRecipientAddress()
@@ -292,7 +295,7 @@ func (c *Clique) feeRecipientField(number *big.Int, signer common.Address) commo
 // from a Bitcoin coinbase: the producer picks the address, but the choice is
 // bound to the block that carries it.
 func (c *Clique) FeeRecipient(header *types.Header) (common.Address, bool) {
-	if !c.EnablesFeeRecipient(header.Number) {
+	if !c.FeeRecipientAllowedAt(header.Number) {
 		return common.Address{}, false
 	}
 	var padding [12]byte
@@ -385,7 +388,7 @@ func (c *Clique) verifyHeader(chain consensus.ChainHeaderReader, header *types.H
 	// for this height and only with the padding bytes clear, so the value cannot
 	// be confused with a fork-protection marker.
 	if header.MixDigest != (common.Hash{}) {
-		if !c.EnablesFeeRecipient(header.Number) {
+		if !c.FeeRecipientAllowedAt(header.Number) {
 			return errInvalidMixDigest
 		}
 		var padding [12]byte
@@ -706,7 +709,7 @@ func (c *Clique) FinalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 // Bitcoin miner puts in its coinbase transaction. No coordination, no vote, no
 // genesis change.
 //
-// It does not take effect until EnablesFeeRecipient reports true for the block
+// It does not take effect until FeeRecipientAllowedAt reports true for the block
 // being sealed, so a node that sets it on a chain where the feature is not
 // active simply keeps paying itself and keeps producing valid blocks.
 func (c *Clique) SetFeeRecipient(recipient common.Address) {

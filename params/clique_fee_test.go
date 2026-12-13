@@ -55,19 +55,40 @@ func TestFeeRecipientActivationUnlistedCliqueChain(t *testing.T) {
 	}
 }
 
-// TestFeeRecipientActivationMainnetHeight documents what setting the height
-// does, using a local copy so the production value stays untouched.
-func TestFeeRecipientActivationMainnetHeight(t *testing.T) {
-	saved := feeRecipientMainnet
-	defer func() { feeRecipientMainnet = saved }()
-
-	feeRecipientMainnet = big.NewInt(1_000_000)
-
-	if got := FeeRecipientActivation(big.NewInt(JouleverseMainnetChainID)); got == nil || got.Cmp(big.NewInt(1_000_000)) != 0 {
-		t.Fatalf("activation = %v, want 1000000", got)
+// TestActivationHeightConversion pins the sentinel handling that replaces the
+// old mutable package variable.
+//
+// The height constants are consts now, so a test can no longer rewrite the
+// production value to see what happens. What is worth pinning instead is the
+// mapping itself: the unset sentinel must become nil, and every real height
+// including 0 must survive as a non-nil value. If 0 were ever folded into the
+// sentinel, the testnet would silently lose the feature.
+func TestActivationHeightConversion(t *testing.T) {
+	if got := activationHeight(FeeRecipientActivationUnset); got != nil {
+		t.Errorf("unset sentinel = %v, want nil", got)
 	}
-	// The testnet must not inherit the mainnet height.
-	if got := FeeRecipientActivation(big.NewInt(JouleverseTestnetChainID)); got == nil || got.Sign() != 0 {
-		t.Errorf("testnet activation = %v, want 0", got)
+	for _, height := range []uint64{0, 1, 1_000_000, 2140000} {
+		got := activationHeight(height)
+		if got == nil {
+			t.Fatalf("height %d mapped to nil", height)
+		}
+		if got.Uint64() != height {
+			t.Errorf("height %d mapped to %v", height, got)
+		}
+	}
+}
+
+// TestFeeRecipientActivationShipsInert is the property the release depends on:
+// while the community is still upgrading, the mainnet constant must be the
+// sentinel, so that a block sealed by this binary is identical to one sealed by
+// the previous release. This test failing means someone set the height without
+// meaning to, which is a hard fork.
+func TestFeeRecipientActivationShipsInert(t *testing.T) {
+	if JouleverseMainnetFeeRecipientActivation != FeeRecipientActivationUnset {
+		t.Fatalf("mainnet fee recipient activation = %d, want the unset sentinel until the height is agreed and announced",
+			JouleverseMainnetFeeRecipientActivation)
+	}
+	if JouleverseTestnetFeeRecipientActivation != 0 {
+		t.Fatalf("testnet fee recipient activation = %d, want 0", JouleverseTestnetFeeRecipientActivation)
 	}
 }

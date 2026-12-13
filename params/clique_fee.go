@@ -18,33 +18,39 @@ package params
 
 import "math/big"
 
-const (
-	// JouleverseMainnetChainID identifies the Jouleverse mainnet.
-	JouleverseMainnetChainID = 3666
-
-	// JouleverseTestnetChainID identifies the Jouleverse testnet.
-	JouleverseTestnetChainID = 3888
-)
-
-// feeRecipientMainnet is the mainnet block height from which a Clique block may
-// carry a fee recipient in the header.
+// FeeRecipientActivationUnset marks a chain on which a block may never carry a
+// fee recipient.
 //
-// nil means "not activated": the node behaves byte for byte like the previous
-// release, which is what a binary is shipped as while the community is still
-// upgrading. Set it to the agreed height in the release that turns the feature
-// on, and only then.
+// It is deliberately not 0. Zero means "active from genesis", which is what the
+// testnet uses, so 0 cannot double as the not-configured sentinel. The maximum
+// block number is unreachable in practice: at 15 seconds per block it is over
+// eight billion years away.
+const FeeRecipientActivationUnset uint64 = 1<<64 - 1
+
+// JouleverseMainnetFeeRecipientActivation is the mainnet block height from which
+// a Clique block may carry a fee recipient in header.MixDigest.
 //
-// This is a consensus constant, not a node setting. It has to be identical on
-// every node, because it decides at which height a non-zero mix digest starts
-// being accepted instead of rejected. Two nodes with different values disagree
-// about blocks, and the disagreement stays silent until the two halves of the
-// network meet.
+// It ships as FeeRecipientActivationUnset, which makes the feature byte for
+// byte inert: Prepare leaves the field zero, so a block sealed by this binary is
+// identical to one sealed by the previous release. Change this line only in the
+// release that turns the feature on, after the upgrade window has been
+// announced.
+//
+// This is a consensus constant, not a node setting. It decides at which height
+// a non-zero mix digest starts being accepted instead of rejected, so two nodes
+// with different values reject each other's blocks. Unlike the transfer ban,
+// this failure is loud: the node behind simply stops at the last block it could
+// verify.
 //
 // The height is a promise; the calendar date is an estimate. At 15s per block
 // one day is 5760 blocks, so a two month window is roughly 350k blocks. If a
-// signer is down for a while the real date slips and the height does not, which
-// is the property we want.
-var feeRecipientMainnet *big.Int
+// signer is down for a while the date slips and the height does not, which is
+// the property we want.
+const JouleverseMainnetFeeRecipientActivation uint64 = FeeRecipientActivationUnset
+
+// JouleverseTestnetFeeRecipientActivation is the testnet height, active from
+// genesis. The testnet exists to exercise this before the mainnet does.
+const JouleverseTestnetFeeRecipientActivation uint64 = 0
 
 // FeeRecipientActivation returns the block height from which header.MixDigest
 // may carry a fee recipient on the given chain, or nil if the feature is never
@@ -59,12 +65,19 @@ func FeeRecipientActivation(chainID *big.Int) *big.Int {
 	}
 	switch chainID.Int64() {
 	case JouleverseMainnetChainID:
-		return feeRecipientMainnet
+		return activationHeight(JouleverseMainnetFeeRecipientActivation)
 	case JouleverseTestnetChainID:
-		// The testnet exists to exercise this before the mainnet does, so it is
-		// active from genesis on 3888.
-		return big.NewInt(0)
+		return activationHeight(JouleverseTestnetFeeRecipientActivation)
 	default:
 		return nil
 	}
+}
+
+// activationHeight converts a uint64 height constant to the *big.Int the header
+// code works in, mapping the unset sentinel to nil.
+func activationHeight(height uint64) *big.Int {
+	if height == FeeRecipientActivationUnset {
+		return nil
+	}
+	return new(big.Int).SetUint64(height)
 }
