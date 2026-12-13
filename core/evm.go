@@ -18,12 +18,30 @@ package core
 
 import (
 	"math/big"
+	"reflect"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/consensus"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 )
+
+// chainEngine returns the consensus engine of the given chain, or nil when
+// there is no usable chain.
+//
+// The nil check has to go through reflection: callers such as
+// BlockGen.AddTxWithChain pass a nil *BlockChain into the ChainContext
+// interface, which produces a non-nil interface holding a nil pointer, so a
+// plain "chain != nil" would let the dereference through.
+func chainEngine(chain ChainContext) consensus.Engine {
+	if chain == nil {
+		return nil
+	}
+	if v := reflect.ValueOf(chain); v.Kind() == reflect.Ptr && v.IsNil() {
+		return nil
+	}
+	return chain.Engine()
+}
 
 // ChainContext supports retrieving headers and consensus parameters from the
 // current blockchain to be used during transaction processing.
@@ -55,9 +73,15 @@ func NewEVMBlockContext(header *types.Header, chain ChainContext, author *common
 	// only component that knows the header layout, and both the sealing path and
 	// the verification path must agree, so the lookup has to happen here rather
 	// than in the miner.
-	if engine, ok := chain.Engine().(consensus.FeeRecipientEngine); ok {
-		if recipient, override := engine.FeeRecipient(header); override {
-			beneficiary = recipient
+	//
+	// A missing chain is legitimate here: the state-transition helpers used by
+	// the chain generator and by tracing pass no chain at all, and they supply
+	// an explicit author instead. There is no engine to ask in that case.
+	if engine := chainEngine(chain); engine != nil {
+		if fr, ok := engine.(consensus.FeeRecipientEngine); ok {
+			if recipient, override := fr.FeeRecipient(header); override {
+				beneficiary = recipient
+			}
 		}
 	}
 	if header.BaseFee != nil {
