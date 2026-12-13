@@ -39,11 +39,15 @@ func TestCanTransferGasBlindSync(t *testing.T) {
 		{"mainnet above activation", posVal, 2140001, mainnet, vm.Config{}, false},
 		{"mainnet zero value", zeroVal, 3000000, mainnet, vm.Config{}, true},
 
-		// Any other chain ID enforces the ban from genesis.
-		{"testnet at genesis", posVal, 0, testnet, vm.Config{}, false},
-		{"testnet later block", posVal, 1000, testnet, vm.Config{}, false},
+		// Chains that are not in the rule table are not regulated. The table
+		// records the history of one chain; deciding policy for every other
+		// chain ID would invent a consensus rule by accident, and the testnet
+		// needs to move value to be a testnet at all.
+		{"testnet at genesis", posVal, 0, testnet, vm.Config{}, true},
+		{"testnet later block", posVal, 1000, testnet, vm.Config{}, true},
 		{"testnet zero value", zeroVal, 1000, testnet, vm.Config{}, true},
-		{"unlisted chain from genesis", posVal, 0, &params.ChainConfig{ChainID: big.NewInt(424242)}, vm.Config{}, false},
+		{"unlisted chain from genesis", posVal, 0, &params.ChainConfig{ChainID: big.NewInt(424242)}, vm.Config{}, true},
+		{"unlisted chain later block", posVal, 5000, &params.ChainConfig{ChainID: big.NewInt(424242)}, vm.Config{}, true},
 
 		// Chain ID 1 and the local dev chain ID are never regulated: the
 		// upstream test fixtures use them and move native tokens freely.
@@ -79,8 +83,8 @@ func TestCanTransferGasBlindSync(t *testing.T) {
 // TestRegulationFor documents the per-chain rule table.
 func TestRegulationFor(t *testing.T) {
 	mainnet := params.RegulationFor(big.NewInt(params.JouleverseMainnetChainID))
-	if mainnet.ActivationHeight == nil || mainnet.ActivationHeight.Cmp(big.NewInt(params.JouleverseMainnetRegulationActivation)) != 0 {
-		t.Errorf("mainnet activation height = %v, want %d", mainnet.ActivationHeight, params.JouleverseMainnetRegulationActivation)
+	if mainnet.ActivationHeight == nil || mainnet.ActivationHeight.Cmp(new(big.Int).SetUint64(params.JouleverseMainnetTransferBanActivation)) != 0 {
+		t.Errorf("mainnet activation height = %v, want %d", mainnet.ActivationHeight, params.JouleverseMainnetTransferBanActivation)
 	}
 	if mainnet.Limit == nil || mainnet.Limit.Sign() != 0 {
 		t.Errorf("mainnet limit = %v, want 0", mainnet.Limit)
@@ -93,14 +97,11 @@ func TestRegulationFor(t *testing.T) {
 		}
 	}
 
-	// Every other chain enforces the ban from genesis.
+	// Every chain that is not listed is unregulated. This includes the testnet:
+	// a testnet that cannot move value is not a testnet.
 	for _, id := range []int64{params.JouleverseTestnetChainID, 999999, 424242, 31337} {
-		reg := params.RegulationFor(big.NewInt(id))
-		if reg.ActivationHeight == nil || reg.ActivationHeight.Sign() != 0 {
-			t.Errorf("chain %d activation height = %v, want 0", id, reg.ActivationHeight)
-		}
-		if reg.Limit == nil || reg.Limit.Sign() != 0 {
-			t.Errorf("chain %d limit = %v, want 0", id, reg.Limit)
+		if reg := params.RegulationFor(big.NewInt(id)); reg.ActivationHeight != nil {
+			t.Errorf("chain %d activation height = %v, want nil", id, reg.ActivationHeight)
 		}
 	}
 }

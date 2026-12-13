@@ -69,10 +69,19 @@ func (r Regulation) EnforcedAt(height *big.Int) bool {
 //     they are the chain IDs used by the upstream test fixtures, which move
 //     native tokens freely. 1337 is the conventional local development ID
 //     (Hardhat, Ganache) and is never a deployed network.
-//   - Every other chain ID, including the testnet (3888) and any chain a
-//     developer spins up, enforces the ban from genesis. That way a newly
-//     created network always matches the behaviour of mainnet after its
-//     activation height instead of accidentally allowing value transfers.
+//   - Every other chain ID is not regulated. This table exists to record the
+//     history of one chain, not to decide policy for somebody else's: the
+//     testnet (3888) is allowed to move value because that is what a testnet
+//     is for, and an unknown chain a developer spins up is not this binary's
+//     business. Enforcing the ban by default would silently break both, and it
+//     did: the upstream fixture chain (19763) started failing the moment the
+//     default turned restrictive.
+//
+// The default has to be fail-open for a second reason. A chain ID that is not
+// in this table is, by definition, one this binary was not built against;
+// rejecting its transfers from genesis is a consensus rule invented by
+// accident, and the cost of getting it wrong is a dead chain rather than a
+// rejected transaction.
 //
 // A nil chain ID is not a chain: it only appears in partially constructed
 // configurations such as the ones used by chain generation and tracing
@@ -88,38 +97,30 @@ func RegulationFor(chainID *big.Int) Regulation {
 	}
 	if chainID.Cmp(big.NewInt(JouleverseMainnetChainID)) == 0 {
 		return Regulation{
-			ActivationHeight: big.NewInt(JouleverseMainnetRegulationActivation),
+			ActivationHeight: new(big.Int).SetUint64(JouleverseMainnetTransferBanActivation),
 			Limit:            big.NewInt(0),
 		}
 	}
-	return Regulation{
-		ActivationHeight: big.NewInt(0),
-		Limit:            big.NewInt(0),
-	}
+	// Fail-open: an unlisted chain keeps the behaviour it had before this table
+	// existed. Only the chains named above are regulated.
+	return Regulation{}
 }
 
-const (
-	// JouleverseMainnetChainID identifies the Jouleverse mainnet.
-	JouleverseMainnetChainID = 3666
-
-	// JouleverseTestnetChainID identifies the Jouleverse testnet.
-	JouleverseTestnetChainID = 3888
-
-	// EthereumMainnetChainID is the chain ID of the Ethereum main network.
-	// It carries no transfer regulation here; see RegulationFor.
-	EthereumMainnetChainID = 1
-
-	// LocalDevChainID is the conventional chain ID for a local development
-	// chain (Hardhat, Ganache). It carries no transfer regulation here.
-	LocalDevChainID = 1337
-
-	// JouleverseMainnetRegulationActivation is the mainnet block height at
-	// which native-token transfers were permanently disabled.
-	//
-	// Below it the transfer ban is not enforced, so nodes can blind-sync
-	// historical blocks. At and above it every transaction is checked.
-	JouleverseMainnetRegulationActivation = 2140000
-)
+// JouleverseMainnetTransferBanActivation is the mainnet block height at which
+// the native-token transfer ban becomes enforceable.
+//
+// Below it no transfer is checked, which is what lets a node blind-sync history
+// produced while native-token transfers were still allowed. At and above it
+// every transaction is checked against Regulation.Limit.
+//
+// The name states the effect rather than the mechanism: "regulation" is the
+// internal word for the rule set, while an operator reading a release note needs
+// to know that this is the height at which transfers stop.
+//
+// This is a consensus constant. Two nodes with different values disagree about
+// whether a transaction is valid, and the disagreement is silent: nothing is
+// logged, and the two halves of the network only find out when they meet.
+const JouleverseMainnetTransferBanActivation uint64 = 2140000
 
 // TestRegulation is a permissive rule set for tests that need to move native
 // tokens. Production code paths always derive their rules from
