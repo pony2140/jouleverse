@@ -278,6 +278,19 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 	return eth, nil
 }
 
+// upgradeMarker opens the block vanity of every block sealed by this release.
+// Clique never validates the vanity: verifyHeader only looks at its length and
+// the checkpoint signer list that follows it, so these four bytes change no
+// consensus rule. They exist so the network can count on chain which signers
+// have moved to the release that carries the fee recipient feature, instead of
+// relying on a roll call in chat.
+//
+// The marker must be the first four bytes: the genesis vanity already starts
+// with 0x00, so "is the first byte zero" cannot tell an upgraded block from a
+// historical one, while "JVL1" never occurs by accident (the default vanity is
+// an RLP list, whose first byte is always in the 0xc0-0xff range).
+var upgradeMarker = []byte("JVL1")
+
 func makeExtraData(extra []byte) []byte {
 	if len(extra) == 0 {
 		// create default extradata
@@ -292,7 +305,17 @@ func makeExtraData(extra []byte) []byte {
 		log.Warn("Miner extra data exceed limit", "extra", hexutil.Bytes(extra), "limit", params.MaximumExtraDataSize)
 		extra = nil
 	}
-	return extra
+	return stampUpgradeMarker(extra)
+}
+
+// stampUpgradeMarker builds the 32-byte vanity: the marker first, then the
+// configured extradata. Clique trims the vanity to 32 bytes in Prepare anyway,
+// so anything that does not fit was already being dropped.
+func stampUpgradeMarker(extra []byte) []byte {
+	vanity := make([]byte, params.MaximumExtraDataSize)
+	copy(vanity, upgradeMarker)
+	copy(vanity[len(upgradeMarker):], extra)
+	return vanity
 }
 
 // APIs return the collection of RPC services the ethereum package offers.
